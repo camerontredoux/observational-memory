@@ -8,7 +8,7 @@ import { atom, update } from 'claude-code'
 import { newWorker, registerWorkers, settled, started as startedWorker } from './workers'
 import type { Gauges } from './workers'
 import type { Worker } from '../types'
-import { COPY_ID, isMemoryText, lastSaid, liveTranscript, loadTranscript, parseInput, recall, RECALL_TOOL, originalId, refsOf, SEARCH_MAX_HITS, typedText } from './recall'
+import { COPY_ID, isMemoryText, lastSaid, liveTranscript, loadTranscript, midTurnIn, midTurnOf, midTurnReminder, parseInput, recall, RECALL_TOOL, originalId, refsOf, SEARCH_MAX_HITS, typedText, withoutMidTurn } from './recall'
 import type { Hits, RecallInput, RecallIo, TranscriptCache } from './recall'
 import { librarian, LIBRARIAN_FORMAT, readLibrarianReply } from './librarian'
 import type { LibrarianReply } from './librarian'
@@ -165,7 +165,12 @@ type View = {
   tokens: number[]
   at: (number | undefined)[]
   base: number // 1 when a memory message leads
+  midTurn: Map<number, MidTurn[]> // by row, the messages the user sent mid-turn that reached the model with it
 }
+// A message the user sent while the assistant worked (see recall.ts's midTurnIn). The row's own text carries it, or,
+// as the engine's rows leave it out, the transcript alone (`shown` false): a compaction puts that one back in the text
+// of the row when it keeps the row.
+type MidTurn = { text: string; at?: number; shown: boolean }
 // A model loop whose history is observed: the main conversation, or a subagent's under `<sessionId>/<agentId>`.
 type Loop = { sessionId: string; agentId?: string; key: string }
 // `stamp`: the loop's life the job was scheduled in (see stampOf); one that has ended since lands discarded.
@@ -513,6 +518,15 @@ function typed(m: SessionMessage, skills: readonly Skill[]) {
   const text = isPrompt(m) && !isMemory(m) && !isSummary(m) ? typedText(m.text) : undefined
   return text === undefined || skills.some((s) => s.text.trim() && text.includes(s.text.trim())) ? undefined : text
 }
+// What the user said at row `i` of `v`, in order, with its time: the row's prompt (see typed), then the messages sent
+// mid-turn that came with it.
+function saidAt(v: View, i: number, skills: readonly Skill[]): { text: string; at?: number; midTurn?: MidTurn }[] {
+  const text = typed(v.messages[i]!, skills)
+  return [
+    ...(text === undefined ? [] : [{ text, at: v.at[i] }]),
+    ...(v.midTurn.get(i) ?? []).map((midTurn) => ({ text: midTurn.text, at: midTurn.at ?? v.at[i], midTurn })),
+  ]
+}
 
 // The session's first prompt, when it is short enough to be a pointer ("read <file> and handle it", as a launcher
 // sends a crewmate its brief), with the text of each file it names that `turn`, the rows before the next prompt,
@@ -543,7 +557,30 @@ function view(messages: readonly SessionMessage[], marks: readonly Mark[], offse
   const byHash = new Map(marks.map((k) => [k.hash, k.at]))
   const at: (number | undefined)[] = []
   for (let i = 0; i < messages.length; i++) at.push(byIndex.get(i) ?? byHash.get(hashes[i]!) ?? at[i - 1])
-  return { messages, hashes, tokens: texts.map((t) => estimateTokens(t)), at, base: isMemory(messages[0]) ? 1 : 0 }
+  const midTurn = new Map<number, MidTurn[]>()
+  messages.forEach((m, i) => {
+    const sent = m.role === 'user' && !isSummary(m) && !isMemory(m) ? midTurnIn(m.text) : []
+    if (sent.length) midTurn.set(i, sent.map((text) => ({ text, at: at[i], shown: true })))
+  })
+  return { messages, hashes, tokens: texts.map((t) => estimateTokens(t)), at, base: isMemory(messages[0]) ? 1 : 0, midTurn }
+}
+
+// A view with the messages sent mid-turn that only the transcript holds (see transcriptMidTurn), each on the row whose
+// tool result it came with; one that row's text, or another's, already carries is not added again.
+function withMidTurn(v: View, sent: readonly { text: string; after: string; time?: number }[]): View {
+  if (!sent.length) return v
+  const rowOf = new Map<string, number>()
+  v.messages.forEach((m, i) => {
+    for (const r of m.toolResults ?? []) rowOf.set(originalId(r.tool_use_id), i)
+  })
+  const shown = new Set([...v.midTurn.values()].flat().map((t) => t.text))
+  const midTurn = new Map(v.midTurn)
+  for (const s of sent) {
+    const i = rowOf.get(s.after)
+    if (i === undefined || i < v.base || shown.has(s.text)) continue
+    midTurn.set(i, [...(midTurn.get(i) ?? []), { text: s.text, at: s.time, shown: false }])
+  }
+  return { ...v, midTurn }
 }
 
 const tokensBetween = (v: View, from: number, to: number) => v.tokens.slice(from, to).reduce((n, t) => n + t, 0)
@@ -605,12 +642,16 @@ function serialize(v: View, from: number, to: number) {
       if (text) blocks.push(`[Assistant${at}]: ${text}`)
       continue
     }
-    if (m.text) blocks.push(`[User${at}]: ${m.text}`)
+    const own = withoutMidTurn(m.text)
+    const text = own === m.text ? own : own.trim()
+    if (text) blocks.push(`[User${at}]: ${text}`)
     for (const r of m.toolResults ?? [])
       // `isError` is the host's own report, never inferred: an absent or successful result never claims failure, and
       // one truncated for length never claims success it did not report either. A result with no text is not called
       // empty: `text` joins only text blocks, so an image Read has none, and the Observer then wrote that it was empty.
       blocks.push(`[Tool result for ${names.get(r.tool_use_id) ?? 'tool'}${r.isError ? ' (error)' : ''}${at}]: ${excerpt(r.text, TOOL_RESULT_MAX_TOKENS) || noText(r)}`)
+    // A message sent mid-turn is the user's, as a prompt is, after the result it came with.
+    for (const t of v.midTurn.get(i) ?? []) blocks.push(`[User${t.at === undefined ? '' : ` @ ${stamp(t.at)}`}]: ${t.text}`)
   }
   return blocks.join('\n\n')
 }
@@ -705,12 +746,12 @@ const stems = (text: string) =>
       .map(stem)
       .filter((w) => w.length >= 3),
   )
-// What the user said in rows [from, to): each prompt's text without system reminders, and the answers the user
-// picked or typed for AskUserQuestion; no report. Also words of the user's that reach the chunk another way: a
-// compaction summary's corrections and user messages up to `to` (the corrections quote the user; the user messages
-// are copied by code), and a quote the assistant's own text relays as the user's "verbatim" (a message typed while the
-// assistant worked reaches no row of its own, only the assistant's echo of it). Never one from a tool's input or
-// result: a file or web page that reads `verbatim "…"` is not the user.
+// What the user said in rows [from, to): each prompt's text without system reminders, the messages sent mid-turn, and
+// the answers the user picked or typed for AskUserQuestion; no report. Also words of the user's that reach the chunk
+// another way: a compaction summary's corrections and user messages up to `to` (the corrections quote the user; the
+// user messages are copied by code), and a quote the assistant's own text relays as the user's "verbatim" (a message
+// sent mid-turn whose transcript cannot be read reaches no row, only the assistant's echo of it). Never one from a
+// tool's input or result: a file or web page that reads `verbatim "…"` is not the user.
 const SAID_SECTIONS = /<(corrections|all-user-messages)>\n([\s\S]*?)\n<\/\1>/g
 const RELAYED = /verbatim\W{0,12}["“]([^"”\n]{2,400})["”]/gi
 // With `carried` false, only what the user said in the chunk itself: no summary's sections.
@@ -726,8 +767,9 @@ function userSaid(v: View, from: number, to: number, carried = true) {
     const m = v.messages[i]!
     if (m.role === 'assistant') for (const [, q] of m.text.matchAll(RELAYED)) said.push(q!)
     if (m.role !== 'user' || isSummary(m)) continue
-    const text = m.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+    const text = withoutMidTurn(m.text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
     if (text && !NOT_SAID.test(text)) said.push(text)
+    for (const t of v.midTurn.get(i) ?? []) said.push(t.text)
     for (const r of m.toolResults ?? []) if (asked.has(r.tool_use_id) && r.text) said.push(r.text)
   }
   return said
@@ -1329,9 +1371,9 @@ function liveStart(rows: readonly SessionMessage[]) {
 
 async function liveView($: EngineInterface, loop: Loop) {
   await flushHeld($)
-  const [rows, marks] = await Promise.all([loopHistory($, loop), loadMarks($, loop)])
+  const [rows, marks, midTurn] = await Promise.all([loopHistory($, loop), loadMarks($, loop), transcriptMidTurn($, loop)])
   const offset = liveStart(rows)
-  return view(inCallOrder(rows.slice(offset)), marks, offset)
+  return withMidTurn(view(inCallOrder(rows.slice(offset)), marks, offset), midTurn)
 }
 
 // Per loop, the history's length at its last mark, in that life: the marks are checked against the rows only once the
@@ -1563,11 +1605,7 @@ async function writeSession($: EngineInterface, loop: Loop, life: string) {
   const v = await liveView($, loop)
   const prior = v.base ? parseMemory(v.messages[0]!) : undefined
   const known = mergeSkills(prior?.skills ?? [], ((await $.store.get(skillsKey(loop.sessionId))) as Skill[] | undefined) ?? [])
-  const prompts = v.messages.slice(v.base).flatMap((m, i) => {
-    const text = typed(m, known)
-    const at = v.at[v.base + i]
-    return text === undefined ? [] : [{ ...(at === undefined ? {} : { at: stamp(at) }), text }]
-  })
+  const prompts = v.messages.slice(v.base).flatMap((_, i) => saidAt(v, v.base + i, known).map(({ text, at }) => ({ ...(at === undefined ? {} : { at: stamp(at) }), text })))
   const messages = [...(prior?.userMessages ?? []).filter((m) => !m.omitted && !isStub(m.text)), ...prompts]
   const newest = messages.length ? hash(messages.at(-1)!.text) : ''
   if (!messages.length || (goal && goal.newest === newest) || writingGoal.has(loop.key)) return
@@ -1682,6 +1720,16 @@ async function output($: EngineInterface, argv: string[], path: string) {
 }
 // Each session's transcript as om_recall last parsed it, parsed on from there by its next call.
 const transcripts = new Map<string, TranscriptCache>()
+// The messages the user sent mid-turn that the main conversation's transcript holds (see withMidTurn), read through
+// om_recall's parse of it; none for a subagent, or when no transcript can be read.
+async function transcriptMidTurn($: EngineInterface, loop: Loop) {
+  if (loop.agentId !== undefined) return []
+  const path = (await $.store.get(transcriptKey(loop.sessionId)).catch(() => undefined)) as string | undefined
+  if (!path) return []
+  const cache = transcripts.get(loop.sessionId) ?? {}
+  transcripts.set(loop.sessionId, cache)
+  return loadTranscript(recallIo($), path, { cache }).then(midTurnOf, () => [])
+}
 // The spinners (by agent) whose SessionStart message has outlasted its hooks.
 const SESSION_START_SPINNER = 'Running SessionStart hooks'
 const staleSpinners = new Set<string>()
@@ -1905,16 +1953,17 @@ async function memoryInputs($: EngineInterface, main: boolean, sessionId: string
   const transcript = main ? transcriptPath : undefined
   const known = mergeSkills(prior, recorded)
   // A row of the live context as the memory message quotes it, with the time it was written where that is known.
-  const stamped = (i: number, text: string): UserMessage => ({ ...(v.at[i] === undefined ? {} : { at: stamp(v.at[i]!) }), text })
-  // The prompts leaving context join those the memory message carried; the newest prompt is the next step when it leaves context too.
-  const prompts = messages.flatMap((m, i) => {
-    const text = i < base ? undefined : typed(m, known)
-    return text === undefined ? [] : [{ i, message: stamped(i, text) }]
-  })
-  if (!base && prompts[0]?.i === 0) prompts[0].message.text = withFilesRead(prompts[0].message.text, messages.slice(1, prompts[1]?.i))
+  const stamped = (i: number, text: string, at = v.at[i]): UserMessage => ({ ...(at === undefined ? {} : { at: stamp(at) }), text })
+  // The prompts and messages sent mid-turn leaving context join those the memory message carried; the newest is the
+  // next step when it leaves context too.
+  const prompts: { i: number; message: UserMessage; midTurn?: MidTurn }[] = messages.flatMap((_, i) =>
+    i < base ? [] : saidAt(v, i, known).map((s) => ({ i, message: stamped(i, s.text, s.at), ...(s.midTurn ? { midTurn: s.midTurn } : {}) })),
+  )
+  if (!base && prompts[0]?.i === 0 && !prompts[0].midTurn) prompts[0].message.text = withFilesRead(prompts[0].message.text, messages.slice(1, prompts[1]?.i))
   // The reply ending each turn: the last assistant text before the next prompt, from rows past the memory message.
-  const replyRows = prompts.flatMap((p, k) => {
-    const lo = k ? prompts[k - 1]!.i : base - 1
+  const turnStarts = prompts.filter((p) => !p.midTurn)
+  const replyRows = turnStarts.flatMap((p, k) => {
+    const lo = k ? turnStarts[k - 1]!.i : base - 1
     for (let j = p.i - 1; j > lo; j--) {
       const m = messages[j]!
       if (m.role === 'assistant' && m.text.trim()) return [{ i: j, message: stamped(j, m.text.trim()) }]
@@ -2193,7 +2242,8 @@ async function compact($: EngineInterface, e: SessionCompactInput, next: Paramet
   // checked against the context: one row under the watermark that differs restarts it (see `reconcile`), and each
   // chunk past the watermark is found where its rows read the same.
   const lined = history !== undefined && !persistent && linesUp(messages, rows, offset)
-  const v = view(lined ? rows.slice(offset, offset + messages.length) : messages, await loadMarks($, loop), persistent || lined ? offset : undefined)
+  const [marks, midTurn] = await Promise.all([loadMarks($, loop), transcriptMidTurn($, loop)])
+  const v = withMidTurn(view(lined ? rows.slice(offset, offset + messages.length) : messages, marks, persistent || lined ? offset : undefined), midTurn)
   const base = v.base
   const initial = await locked(loop.key, () => loadLedger($, loop.key, v))
   if (history && !persistent) notPersistent($, sessionId, trigger, messages, rows, offset, initial.watermark.to - base)
@@ -2273,10 +2323,17 @@ async function compact($: EngineInterface, e: SessionCompactInput, next: Paramet
   const { cut, message } = settled
   await reportCompaction($, e, settled, { sessionId, trigger, started, usage, base, rows: messages.length, tailTokens, failures, sync, deadlineHit, unreadable: !history, tooLittle: briefOnly && start > base })
   const kept = new Set(order.slice(cut))
+  // A message sent mid-turn that only the transcript holds goes back in the text of the kept row it came with, as the
+  // model read it: the kept rows are written afresh, without the engine's own row for it.
+  const sentWith = new Map(order.flatMap((i, k) => (k >= cut && v.midTurn.get(k)?.some((t) => !t.shown) ? [[i, v.midTurn.get(k)!.filter((t) => !t.shown)]] : [])))
+  const withSent = (m: SessionMessage, i: number) => {
+    const sent = sentWith.get(i)
+    return sent ? { ...m, text: [m.text, ...sent.map((t) => midTurnReminder(t.text))].filter(Boolean).join('\n') } : m
+  }
   // Handed back without their handles, the kept messages are written afresh after the boundary; with them, the
   // engine keeps its own rows, whose parents point before the boundary, so a resume skips the compaction.
   // In the context's own order.
-  const tail = dedupWrappers(maskTail(withoutLocalCommands(live.filter((m, i) => kept.has(i) && !isEmptyReply(m))).map(({ handle: _, ...m }) => m)))
+  const tail = dedupWrappers(maskTail(withoutLocalCommands(live.map(withSent).filter((m, i) => kept.has(i) && !isEmptyReply(m))).map(({ handle: _, ...m }) => m)))
   const compacted = [message, ...freshToolIds(tail, started.toString(36))]
   const estimate = overhead + estimateTokens(message.text) + Math.ceil(tailTokens(cut) * density)
   if (main && installs) {

@@ -9,6 +9,7 @@
 // See THIRD_PARTY_NOTICES.md and LICENSES/pi-vcc-MIT.txt.
 import type { SessionMessage } from 'claude-code'
 import { BRIEF_NOTE, BRIEF_RECALL_NOTE, BRIEF_REF_NOTE } from './prompts'
+import { withoutMidTurn } from './recall'
 
 export const BRIEF_MAX_TOKENS = 3_000 // the whole section, a hard cap
 const TRANSCRIPT_MAX_TOKENS = 2_000 // pi-vcc's ranked-transcript ceiling (briefBudgetCeilingTokens), across compactions
@@ -67,7 +68,8 @@ const oneLine = (text: string) => sanitize(text).replace(/\s+/g, ' ').trim()
 const clip = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max - 1).trimEnd()}…`)
 
 // Rows in call order, each tool call joined to its result; every user row that is not a tool result (a typed prompt,
-// or an injected one such as a task notification; not a bare system reminder) kept as a marker for where a turn closes.
+// or an injected one such as a task notification; not a bare system reminder or a message sent mid-turn) kept as a
+// marker for where a turn closes.
 function normalize(rows: readonly SessionMessage[], at: readonly (number | undefined)[], refOf?: RefOf): Block[] {
   const blocks: Block[] = []
   const calls = new Map<string, Extract<Block, { kind: 'tool' }>>()
@@ -78,7 +80,7 @@ function normalize(rows: readonly SessionMessage[], at: readonly (number | undef
         const call = calls.get(r.tool_use_id)
         if (call) call.result = { text: sanitize(r.text), isError: r.isError === true }
       }
-      if (!m.toolResults?.length && m.text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()) blocks.push({ kind: 'user', i, at: t, ref: refOf?.(i) })
+      if (!m.toolResults?.length && withoutMidTurn(m.text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()) blocks.push({ kind: 'user', i, at: t, ref: refOf?.(i) })
       return
     }
     const text = sanitize(m.text).trim()

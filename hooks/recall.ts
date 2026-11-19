@@ -96,6 +96,7 @@ export type Block = {
   agent?: string // the tag of the subagent a call started
   flat?: string // what search matches, lowercased, each run of whitespace one space: kept with a cached parse
   images?: ImageSource[] // a pasted image's or a Read result's, as the transcript keeps it: read gives them back
+  after?: string // a message sent mid-turn (see midTurnIn): the tool_use id of the result it reached the model with
 }
 // An image as the API takes it, and as the transcript keeps it.
 export type ImageSource = { type: 'base64'; media_type: string; data: string }
@@ -129,9 +130,36 @@ const IMAGE_MARKERS = /^(?:\s*\[Image(?: #\d+|: [^\]\n]*)\])+\s*/
 // What the user typed: not an injected block (a system reminder, a named wrapper, an image note with no text).
 // Shared with register.ts's `typed`.
 export function typedText(text: string) {
-  const t = text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
+  const t = withoutMidTurn(text).replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '').trim()
   const said = t.replace(IMAGE_MARKERS, '')
   return !said || INJECTED_WRAPPER.test(said) ? undefined : t
+}
+// A message the user sent while the assistant worked, as the engine hands it to the model: a text part after the tool
+// result it came with, in a system reminder or bare. A peer session's message and a task's event read otherwise. In the
+// transcript it is a `queued_command` attachment row (see parseFile), and the engine's rows leave it out.
+const MID_TURN_HEAD = 'The user sent a new message while you were working:\n'
+const MID_TURN = new RegExp(
+  `(?:<system-reminder>\\s*)?${MID_TURN_HEAD}([\\s\\S]*?)(?:\\n\\nThis is how Claude Code surfaces messages the user sends mid-turn\\b[^\\n]*(?:\\s*</system-reminder>)?|\\s*</system-reminder>)`,
+  'g',
+)
+// A message sent mid-turn as the engine hands it to the model.
+export const midTurnReminder = (text: string) =>
+  `<system-reminder>\n${MID_TURN_HEAD}${text}\n\nThis is how Claude Code surfaces messages the user sends mid-turn — within the running turn, often alongside the next tool result, rather than as a separate conversation turn. Address the message above as you continue this turn.\n</system-reminder>`
+export const withoutMidTurn = (text: string) => (text.includes(MID_TURN_HEAD) ? text.replace(MID_TURN, '') : text)
+// The messages sent mid-turn that a row's text carries, each as typedText reads it.
+export function midTurnIn(text: string) {
+  if (!text.includes(MID_TURN_HEAD)) return []
+  return [...text.matchAll(MID_TURN)].flatMap((m) => {
+    const said = typedText(m[1]!)
+    return said === undefined ? [] : [said]
+  })
+}
+// A `queued_command` attachment's content when it is a message the user sent mid-turn: a prompt, from a person or of no
+// recorded origin. A queued task notification and a peer session's message are not the user's words.
+function queuedParts(r: Row): Content[] {
+  const q = r.attachment
+  if (q?.type !== 'queued_command' || q.commandMode !== 'prompt' || (q.origin && q.origin.kind !== 'human')) return []
+  return typeof q.prompt === 'string' ? [{ type: 'text', text: q.prompt }] : Array.isArray(q.prompt) ? q.prompt : []
 }
 const pad = (n: number) => String(n).padStart(2, '0')
 const day = (ms: number) => {
@@ -208,6 +236,7 @@ type Row = {
   timestamp?: string
   continuedInSessionId?: string
   message?: { content?: string | Content[] }
+  attachment?: { type?: string; commandMode?: string; origin?: { kind?: string }; prompt?: string | Content[] }
 }
 type Content = { type: string; text?: string; id?: string; name?: string; input?: unknown; tool_use_id?: string; content?: unknown; is_error?: boolean; source?: unknown }
 // What the files of one thread share while they are read in order: the rows seen, the calls awaiting results, and
@@ -216,8 +245,9 @@ type Content = { type: string; text?: string; id?: string; name?: string; input?
 // by a later boundary. Content equality alone, unbounded, could treat a genuinely new event as a copy of an
 // unrelated older one; bounding the match to content still in context, and feeding a recognized copy back into
 // `seg`, keeps a message a second compaction copies again from being read as new.
-type Seen = { uuids: Set<string>; replay: Set<string>; seg: Set<string>; calls: Map<string, Block> }
-const newSeen = (): Seen => ({ uuids: new Set(), replay: new Set(), seg: new Set(), calls: new Map() })
+// `midTurn`: the messages sent mid-turn read so far, by the result they came with and their text, read once.
+type Seen = { uuids: Set<string>; replay: Set<string>; seg: Set<string>; calls: Map<string, Block>; midTurn: Set<string> }
+const newSeen = (): Seen => ({ uuids: new Set(), replay: new Set(), seg: new Set(), calls: new Map(), midTurn: new Set() })
 
 function pairUp(seen: Seen, b: Block, callId: string) {
   const call = seen.calls.get(callId)
@@ -250,8 +280,25 @@ function addParts(ref: string, parts: readonly Part[], seen: Seen, out: Block[])
 }
 
 // Where the parse of a file stands, for parsing on from there: the line it is on, whether that line's row was parsed
-// before its newline was written, and whether the rows after a compaction boundary are still copies.
-type At = { line: number; open: boolean; copying: boolean }
+// before its newline was written, whether the rows after a compaction boundary are still copies, and the tool_use id
+// of the newest user row's last result, which a message sent mid-turn after it came with.
+type At = { line: number; open: boolean; copying: boolean; after?: string }
+
+// A message sent mid-turn as a user block, unless one with the same text came with the same result before.
+function midTurnPart(base: Partial<Block>, text: string, after: string | undefined, seen: Seen, images: ImageSource[] = []): Part[] {
+  const key = `${after ?? ''}\n${text}`
+  if (seen.midTurn.has(key)) return []
+  seen.midTurn.add(key)
+  return [{ b: { ...base, kind: 'user', text: [...images.map(() => IMAGE_SLOT), text].join('\n'), ...(images.length ? { images } : {}), ...(after ? { after } : {}) } }]
+}
+// A user row's text part as blocks: what it says beside the messages sent mid-turn it carries, then each of those.
+function userTextParts(base: Partial<Block>, text: string, after: string | undefined, seen: Seen): Part[] {
+  const sent = midTurnIn(text)
+  if (!sent.length) return [{ b: { ...base, kind: 'user', text } }]
+  const own = withoutMidTurn(text).trim()
+  return [...(own ? [{ b: { ...base, kind: 'user' as const, text: own } }] : []), ...sent.flatMap((t) => midTurnPart(base, t, after, seen))]
+}
+const lastResult = (content: string | Content[] | undefined) => (Array.isArray(content) ? content.findLast((p) => p.type.endsWith('tool_result'))?.tool_use_id : undefined)
 
 // One transcript file's user and assistant rows as blocks. A row a newer file copied from an older one (the same
 // uuid) is read once, from the older file; so are the messages a compaction writes again after its boundary. `used`
@@ -260,6 +307,7 @@ function parseFile(tag: string, text: string, seen: Seen, sidechain: boolean, fr
   const blocks: Block[] = []
   let continuedIn: string | undefined
   let copying = from.copying
+  let after = from.after
   let last = false
   const lines = text.split('\n')
   for (let n = from.open ? 1 : 0; n < lines.length; n++) {
@@ -276,7 +324,22 @@ function parseFile(tag: string, text: string, seen: Seen, sidechain: boolean, fr
       seen.replay = seen.seg
       seen.seg = new Set()
     }
-    if ((r.type !== 'user' && r.type !== 'assistant') || (r.isSidechain && !sidechain)) continue
+    if (r.isSidechain && !sidechain) continue
+    if (r.type === 'attachment') {
+      const parts = queuedParts(r)
+      const text = typedText(parts.flatMap((p) => (p.type === 'text' && p.text ? [p.text] : [])).join('\n'))
+      if (text === undefined || (r.uuid && seen.uuids.has(r.uuid))) continue
+      if (r.uuid) seen.uuids.add(r.uuid)
+      const time = r.timestamp ? Date.parse(r.timestamp) : NaN
+      const images = parts.flatMap((p) => (p.type === 'image' && isImage(p.source) ? [p.source] : []))
+      addParts(`${tag}:${from.line + n + 1}`, midTurnPart(Number.isNaN(time) ? {} : { time }, text, after, seen, images), seen, blocks)
+      continue
+    }
+    if (r.type !== 'user' && r.type !== 'assistant') continue
+    if (r.type === 'user' && !r.isMeta) {
+      const id = lastResult(r.message?.content)
+      after = id && originalId(id)
+    }
     if (r.uuid) {
       if (seen.uuids.has(r.uuid)) continue
       seen.uuids.add(r.uuid)
@@ -287,7 +350,9 @@ function parseFile(tag: string, text: string, seen: Seen, sidechain: boolean, fr
       (p: Content) => p.type !== 'thinking' && p.type !== 'redacted_thinking' && !(p.type === 'text' && (!p.text || p.text === '(no content)')),
     )
     if (!parts.length) continue
-    const key = `${r.type}\n${parts.map((p) => { const id = p.id ?? p.tool_use_id; return id ? originalId(id) : (p.text ?? p.type) }).join('\n')}`
+    // A compaction's kept copy of a row may carry the messages sent mid-turn that its original's attachment rows held.
+    const keyed = parts.filter((p) => !(p.type === 'text' && p.text && !withoutMidTurn(p.text).trim()))
+    const key = `${r.type}\n${keyed.map((p) => { const id = p.id ?? p.tool_use_id; return id ? originalId(id) : (p.text ?? p.type) }).join('\n')}`
     const summary = r.type === 'user' && parts.some((p) => p.type === 'text' && p.text?.startsWith(COMPACT_WRAPPER))
     const memory = parts.some((p) => p.type === 'text' && p.text && isMemoryText(p.text))
     const copy = copying && !summary && !memory && seen.replay.has(key)
@@ -302,7 +367,8 @@ function parseFile(tag: string, text: string, seen: Seen, sidechain: boolean, fr
       if (p.type === 'image' && isImage(p.source)) pasted.push(p.source)
       else if (p.type === 'text' && p.text) {
         const kind: Kind = r.type === 'assistant' ? 'assistant' : isMemoryText(p.text) ? 'memory' : summary || r.isCompactSummary ? 'summary' : 'user'
-        made.push({ b: { ...base, kind, text: p.text } })
+        if (kind === 'user') made.push(...userTextParts(base, p.text, after, seen))
+        else made.push({ b: { ...base, kind, text: p.text } })
       } else if (p.type === 'tool_use' || p.type === 'server_tool_use') made.push({ b: callBlock(base, p.name ?? 'tool', p.input, p.id && originalId(p.id)), callId: p.id && originalId(p.id) })
       else if (p.type.endsWith('tool_result')) {
         const images: ImageSource[] = []
@@ -320,7 +386,7 @@ function parseFile(tag: string, text: string, seen: Seen, sidechain: boolean, fr
     addParts(`${tag}:${from.line + n + 1}`, made, seen, blocks)
   }
   const cut = text.lastIndexOf('\n') + 1
-  const at: At = { line: from.line + lines.length - 1, open: last || (from.open && cut === 0), copying }
+  const at: At = { line: from.line + lines.length - 1, open: last || (from.open && cut === 0), copying, ...(after ? { after } : {}) }
   return { blocks, continuedIn, used: last ? text.length : cut, at }
 }
 
@@ -534,6 +600,11 @@ export async function loadTranscript(io: RecallIo, path: string, options: { aski
   }
 }
 
+// The messages the user sent mid-turn that the session's transcript holds, oldest first: each as typed, with its time
+// and the tool_use id of the result it came with.
+export const midTurnOf = (c: Corpus) =>
+  c.main.blocks.flatMap((b) => (b.after ? [{ text: b.text.replace(IMAGE_POINTERS, '').trim(), after: b.after, ...(b.time === undefined ? {} : { time: b.time }) }] : []))
+
 // The live history, when there is no transcript file to read: rows addressed by their index, which a compaction moves.
 export function liveTranscript(rows: readonly SessionMessage[], times: readonly (number | undefined)[], capped: boolean, now: () => Promise<number>): Corpus {
   const seen = newSeen()
@@ -543,7 +614,9 @@ export function liveTranscript(rows: readonly SessionMessage[], times: readonly 
     const made: Part[] = []
     if (m.text) {
       const kind: Kind = m.role === 'assistant' ? 'assistant' : isMemoryText(m.text) ? 'memory' : m.text.startsWith(COMPACT_WRAPPER) ? 'summary' : 'user'
-      made.push({ b: { ...base, kind, text: m.text } })
+      const after = m.toolResults?.at(-1)?.tool_use_id
+      if (kind === 'user') made.push(...userTextParts(base, m.text, after && originalId(after), seen))
+      else made.push({ b: { ...base, kind, text: m.text } })
     }
     for (const u of m.toolUses) made.push({ b: callBlock(base, u.tool, u.input, originalId(u.tool_use_id)), callId: originalId(u.tool_use_id) })
     for (const r of m.toolResults ?? []) made.push({ b: { ...base, kind: 'result', text: r.text, ...(r.isError ? { error: true } : {}) }, resultOf: originalId(r.tool_use_id) })
