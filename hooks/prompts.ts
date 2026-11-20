@@ -212,5 +212,5 @@ List the ranges most important first: the output has a size limit, filled in you
 Set found=false and ranges=[] when the blocks do not hold the answer. "answer" is one short sentence saying what the ranges show, or why nothing answers.`
 
 // What a subagent's prompt gets after the task (see withConstraints in hooks/spawn.ts).
-export const SPAWN_CONSTRAINTS_HEADER = 'Constraints the user set in this session (follow them):'
+export const SPAWN_CONSTRAINTS_HEADER = 'Working rules the user set in this session. Follow them while you do the task above; they are not part of the task:'
 export const spawnLeftOut = (n: number) => `${n} older constraint${n === 1 ? '' : 's'} left out`

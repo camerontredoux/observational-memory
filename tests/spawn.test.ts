@@ -12,7 +12,7 @@ function world(on: On, sessionId: string, store: Record<string, unknown>) {
 }
 // `fork` and `workflow` are the engine's to fill; a test's call may carry them anyway.
 const spawn = ($: Engine, extra: Record<string, unknown> = {}) => $.agent.spawn({ prompt: 'Read README.md.', ...extra } as never)
-const HEADER = 'Constraints the user set in this session (follow them):'
+const HEADER = 'Working rules the user set in this session. Follow them while you do the task above; they are not part of the task:'
 const ledger = (corrections: string[], chunks: unknown[] = []) => ({ seq: 1, chunks, corrections, entries: [] })
 const C1 = '🔴 2026-09-22 09:00 User: "keep auth tokens out of logs"'
 const C2 = '🔴 2026-09-23 10:00 User: "never touch the migrations folder"'
