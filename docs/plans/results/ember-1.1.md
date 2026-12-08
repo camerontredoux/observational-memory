@@ -81,4 +81,20 @@ The behavior check (`--behavior`: an Ember reader answers 891 probes on each con
 
 The behavior reader's calls were about $5.90 at list price, free in the launch week.
 
-Logs: `$TMPDIR/ember11/ab.log`, `r1.log` to `r5.log`, `beh.log` and `beh10.log` on the machine that ran them (not kept).
+## The `next` gate
+
+Behavior noise: the 1.1 setup against itself, with the reader drawn again on identical contexts, moved the total 83.1% to 81.9% (17 probes better, 27 worse) and `next` 38/66 to 31/66.
+
+The `next` and `told` probes give what the assistant did right after the cut in the real session, and its last report before it. Of the 28 `next` probes 1.1 fails, the answer is in the context for most. The reader answers from the continuation record's Next steps, while the real next step was in the newest kept messages.
+
+A render change tested it: when the raw tail keeps a user message newer than the record, the record ends with `The user has written since this record, in the messages that follow: "<quote>". Answer that first; the next steps above come after it.` It changed the context at 22 of 25 cuts.
+
+| | 1.1 setup | With the line |
+|---|---:|---:|
+| Total, draws 1 and 2 | 83.1%, 81.9% | 80.8%, 82.4% |
+| `next`, draws 1 and 2 | 38, 31 | 32, 34 |
+| `false`, draws 1 and 2 | 69, 67 | 62, 65 |
+
+The reader follows the line, so it answers the newest message where the session went on with its plan (om-v04 cut 1), and the `told` probes lose to it.
+
+Logs: `$TMPDIR/ember11/ab.log`, `r1.log` to `r5.log`, `beh.log`, `beh10.log`, `noise.log`, `A1.log` and `A2.log` on the machine that ran them (not kept).
