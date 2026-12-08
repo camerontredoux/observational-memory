@@ -88,7 +88,7 @@ describe('register: librarian', () => {
     const found = await search({ query: 'PLUM', need: 'write the PR body to the standard' })
 
     const body = seen.librarianCalls[0]!.body
-    expect(body).toMatchObject({ model: 'muse-ember-1.0', reasoning: { effort: 'low' }, store: false, prompt_cache_key: 'om-librarian', prompt_cache_retention: '24h' })
+    expect(body).toMatchObject({ model: 'muse-ember-1.1', reasoning: { effort: 'low' }, store: false, prompt_cache_key: 'om-librarian', prompt_cache_retention: '24h' })
     expect(body.text).toMatchObject({ format: { type: 'json_schema', name: 'librarian', strict: true } })
     // The need goes to Ember with the query, after what the agent wrote since the prompt (nothing here), and every
     // block with its lines numbered.

@@ -62,10 +62,10 @@ describe('register: observe', () => {
     expect(seen.prompts[1]).not.toContain('User: "a"') // a pure mapper: no observations so far
     expect(seen.systems[0]).toContain('pure mapper over this chunk')
     expect(seen.calls[0]!.headers).toEqual({ Authorization: 'Bearer test-key', 'Content-Type': 'application/json', 'X-OM-Request': '1' }) // the key file's line, trimmed
-    expect(seen.calls[0]!.body).toEqual({ model: 'muse-ember-1.0', instructions: seen.systems[0], input: seen.prompts[0], reasoning: { effort: 'low' }, max_output_tokens: 32_000, store: false, prompt_cache_key: 'om-observer', prompt_cache_retention: '24h', text: { format: OBSERVER_FORMAT } })
+    expect(seen.calls[0]!.body).toEqual({ model: 'muse-ember-1.1', instructions: seen.systems[0], input: seen.prompts[0], reasoning: { effort: 'low' }, max_output_tokens: 32_000, store: false, prompt_cache_key: 'om-observer', prompt_cache_retention: '24h', text: { format: OBSERVER_FORMAT } })
     expect(seen.cacheKeys).toEqual(['om-observer', 'om-observer']) // every Observer call shares one cache key
     expect(seen.modelCalls).toBe(0)
-    expect(seen.logs).toContain('Ember observer: 9206 in, 3072 cached, 558 out, $0.0012, 0s')
+    expect(seen.logs).toContain('Ember observer: 9206 in, 3072 cached, 558 out, $0.0008, 0s')
     expect(originals(result.messages?.slice(1))).toEqual(messages.slice(7))
     const text = result.messages?.[0]?.text ?? ''
     expect(observationsIn(text)).toBe('* 🟡 User: "a"\n* 🟡 User: "b"') // untimed history: no invented times

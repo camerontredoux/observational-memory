@@ -22,11 +22,19 @@ Scores are from `scripts/bench-compact.ts` unless the row says otherwise. "Main"
 5. A gain on main alone is not enough. Check the holdout and the long chain, with 2+ draws.
 6. Nothing picks ahead of time what the agent will want after a compaction: pages, Ember and the main model as picker all failed. Find it on demand with `om_recall`.
 7. Spend is the context read again on every request (57% is cache reads). A compaction pays for itself in about 8 requests, and the trigger is near its optimum, so the lever is what is carried after a compaction.
+8. A retention gain needs a behavior check before it counts. The retention rubric checks whether a fact is in the context, so longer lines score higher whether or not they help the agent (`results/ember-1.1.md`).
 
 ## Ideas
 
 | Idea | Verdict | Result | Evidence |
 |---|---|---|---|
+| **2026-12-08 (Muse Ember 1.1; all numbers in `results/ember-1.1.md`)** |  |  |  |
+| Muse Ember 1.1 in place of 1.0 | landed | v1.24.2. Main 84.7 against 84.1 (noise floor 2.3, no verdict). 22% cheaper (it writes 18% more output), median 3.7 s per call against 5.6 s. | `results/ember-1.1.md` |
+| Observer reasoning effort on 1.1: `minimal`, `medium`, `max` | failed | -0.4, +0.1, +0.8, all within noise. `max` takes 18.4 s per call against 4.1 s at `low`. | `results/ember-1.1.md` |
+| Observer size target on 1.1, with the length rule: 1,100, 1,800, 2,200 tokens a line | failed | -1.1, +0.6, -0.8, all within noise. | `results/ember-1.1.md` |
+| "Keep the why" rule: a decision's reason on its line | failed | -0.5 on main; rationale +0.6. | `results/ember-1.1.md` |
+| Length rule of about 40 words in place of 25 | failed | +0.2 on main; behavior 79.9% against 83.1%. | `results/ember-1.1.md` |
+| No length rule, at 1,400 to 4,000 tokens a line | failed | Best at 3,000: main +2.6 ("B is better"), holdout +1.9, memory +8%. Lines grow to about 250 words, and the behavior check shows no gain (83.3% against 83.1%; rationale 41/55 against 45/55). | `results/ember-1.1.md` |
 | **2026-11-10 (the moonshot search; plan and all numbers in `docs/plans/moonshot.md`)** |  |  |  |
 | The compaction benchmark on Muse Ember: cost as the verdict's second axis, size gates out of the quality total, calibrated tokens (2.22 characters a token), control contexts printed with every run | landed | v1.23.0. Scores recorded with Luna are not comparable with later ones. An A/B that changes the Observer's input needs 3 samples an arm. Controls: real 82.5, lines shuffled 81.4 (the rubric cannot see order), user messages + grep dump 69.2, raw tail only 33.4, empty 6.9. | `~/work/scratch/om-analysis/benchmark-review.md` |
 | Raw tail of 30k | failed | 87.7 at 2 samples against 81.5 at 6k and 84.7 at 15k, at +60% prompt-cache cost (15k: +27%). | `docs/plans/moonshot.md` |

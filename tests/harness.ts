@@ -29,12 +29,11 @@ export const USAGE = { input_tokens: 1, output_tokens: 1, cache_creation_input_t
 export const EMBER_URL = 'https://api.meta.ai/v1/responses'
 export const EMBER_KEY_PATH = '/home/u/.config/observational-memory/muse-api-key'
 export const EMBER_USAGE = { input_tokens: 12278, input_tokens_details: { cached_tokens: 3072 }, output_tokens: 558, output_tokens_details: { reasoning_tokens: 31 }, total_tokens: 12836 }
-// What Ember's Responses API answers for one completed reply (as a live muse-ember-1.0 response, abridged).
 export function emberResponse(text: string, end: { status?: string; incomplete_details?: { reason: string } } = {}): HttpResponse {
   const body = {
     id: 'resp_1',
     object: 'response',
-    model: 'muse-ember-1.0',
+    model: 'muse-ember-1.1',
     status: 'completed',
     incomplete_details: null,
     error: null,

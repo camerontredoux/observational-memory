@@ -50,11 +50,11 @@ import { boundPins, rowTerms } from './pins'
 
 // Every model call: Muse Ember on Meta's Responses API, the system prompt as `instructions`, the prompt as `input`.
 const EMBER_URL = 'https://api.meta.ai/v1/responses'
-const EMBER_MODEL = 'muse-ember-1.0'
+const EMBER_MODEL = 'muse-ember-1.1'
 const EMBER_EFFORT = 'low' // Ember's default is max; medium cost the same and observed no better in the A/B
 const EMBER_MAX_OUTPUT_TOKENS = 32_000 // reasoning and reply together; a reply cut here ends `incomplete` and fails
 // Dollars per million tokens, as /om-stats totals them: input, cached input, output (up to 200k input).
-const EMBER_PRICE = { input: 0.1, cached: 0.004, output: 0.5 }
+const EMBER_PRICE = { input: 0.07, cached: 0.002, output: 0.35 }
 // The API key, one line, under $HOME. Read on each call, so a key written or rotated takes effect without a reload.
 const EMBER_KEY_FILE = '.config/observational-memory/muse-api-key'
 const CHUNK_TOKENS = 10_000 // each Observer call reads about this much history

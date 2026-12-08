@@ -43,8 +43,8 @@ export function mainCheckout() {
 
 /** Ember on Meta's Responses API, as hooks/register.ts calls it, and its prices in dollars per million tokens. */
 export const EMBER_URL = 'https://api.meta.ai/v1/responses'
-export const EMBER_MODEL = 'muse-ember-1.0'
-const EMBER_PRICE = { input: 0.1, cached: 0.004, output: 0.5 }
+export const EMBER_MODEL = 'muse-ember-1.1'
+const EMBER_PRICE = { input: 0.07, cached: 0.002, output: 0.35 }
 const EMBER_KEY_FILE = `${process.env.HOME}/.config/observational-memory/muse-api-key`
 // Every live Ember call a benchmark makes appends its usage here, one JSON line, for `muse-usage` (~/.local/bin).
 // `run` is the PID of the benchmark's top process: the first script to load this module sets it, and the scripts it
@@ -59,12 +59,14 @@ process.env.OM_BENCH_RUN ||= String(process.pid)
 export async function ember(body: string, timeoutMs: number): Promise<{ status: number; text: string }> {
   const key = readFileSync(EMBER_KEY_FILE, 'utf8').trim()
   if (!key) throw new Error('no Ember API key in ~/.config/observational-memory/muse-api-key')
+  const started = Date.now()
   const res = await fetch(EMBER_URL, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body, signal: AbortSignal.timeout(timeoutMs) })
   const text = await res.text()
+  const ms = Date.now() - started
   const u = emberReply(text)
   try {
     mkdirSync(dirname(USAGE_LOG), { recursive: true })
-    appendFileSync(USAGE_LOG, JSON.stringify({ at: Date.now(), run: Number(process.env.OM_BENCH_RUN), pid: process.pid, in: u.input, cached: u.cached, out: u.output, cost: u.cost }) + '\n')
+    appendFileSync(USAGE_LOG, JSON.stringify({ at: Date.now(), run: Number(process.env.OM_BENCH_RUN), pid: process.pid, model: JSON.parse(body).model, ms, in: u.input, cached: u.cached, out: u.output, cost: u.cost }) + '\n')
   } catch {} // the ledger is for reporting only; a call never fails on it
   return { status: res.status, text }
 }

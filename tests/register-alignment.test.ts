@@ -333,7 +333,7 @@ describe('register: alignment', () => {
     const file = JSON.parse(files['/stats/session-1.json']!) as { cwd: string; metrics: Record<string, { count: number; sum: number }> }
     expect(file.cwd).toBe('/work/project')
     expect(file.metrics['observer.background.ms']?.count).toBe(2)
-    expect(Math.round(file.metrics['observer.background.cost']!.sum * 1e7)).toBe(24_238) // 2 × (9,206 × .sum * 1e7)).toBe(50_216).10 + 3,072 × .sum * 1e7)).toBe(50_216).004 + 558 × .sum * 1e7)).toBe(50_216).50) per million
+    expect(Math.round(file.metrics['observer.background.cost']!.sum * 1e7)).toBe(16_917)
     expect(file.metrics['observer.background.in']?.sum).toBe(18_412)
     expect(file.metrics['observer.background.cacheRead']?.sum).toBe(6_144) // Ember's prompt-cache hits, apart from its input
     expect(file.metrics['observer.background.cacheWrite']).toBeUndefined() // Ember charges no cache writes

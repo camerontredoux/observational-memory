@@ -1,0 +1,69 @@
+# Muse Ember 1.1 (2026-12-08)
+
+Muse Ember 1.1 came out on 2026-12-08. Meta lists it at $0.07 input, $0.002 cached and $0.35 output per million tokens, against $0.10, $0.004 and $0.50 for 1.0, and free through 2026-12-15. Its blog post gives no prompting or migration advice.
+
+All runs use `scripts/bench-compact.ts ab --record --samples 3 --no-chain` on the main corpus (om-orchestration, om-v04, firstmate-11). Rounds 4 and 5 add the holdout. "Memory size" is the run's context cache cost, B against A.
+
+## 1.0 against 1.1
+
+Same plugin, model changed only.
+
+| | 1.0 | 1.1 |
+|---|---:|---:|
+| Total (3 samples) | 84.1 | 84.7 (+0.6, noise floor 2.3, no verdict) |
+| Observer calls | 340 | 348 |
+| Median ms per call | 5,648 | 3,736 |
+| p90 ms per call | 8,783 | 5,169 |
+| Output tokens | 379k | 447k (+18%) |
+| Cost at list price | $0.394 | $0.308 (-22%) |
+
+1.1 writes more output, so it saves 22%, not the 30% the price cut suggests. The latency gap may partly be server load on launch day.
+
+## Tuning on 1.1
+
+Every arm ran on 1.1. A is the 1.1 setup from the table above (effort `low`, `OBSERVER_TOKENS_PER_LINE` 1,400, the 25-word length rule), except in round 5.
+
+| Round | B | Total | Δ | Samples A / B | Verdict | Memory size | Holdout Δ |
+|---|---|---:|---:|---|---|---:|---:|
+| 1 | Effort `minimal` | 84.3 | -0.4 | 83.7–85.4 / 83.8–85.2 | – | -2% | |
+| 1 | Effort `medium` | 84.7 | +0.1 | 83.7–85.4 / 83.5–86.1 | – | +1% | |
+| 1 | Effort `max` | 85.5 | +0.8 | 83.7–85.4 / 84.2–86.6 | – | +3% | |
+| 1 | 1,100 tokens a line | 83.6 | -1.1 | 83.7–85.4 / 82.8–84.5 | – | +2% | |
+| 1 | 1,800 tokens a line | 85.2 | +0.6 | 83.7–85.4 / 84.9–85.4 | – | -2% | |
+| 2 | "Keep the why" rule (a decision's reason on its line) | 84.2 | -0.5 | 83.7–85.4 / 84.0–84.5 | – | -0% | |
+| 2 | No length rule | 85.9 | +1.2 | 83.7–85.4 / 84.2–87.1 | A cheaper | +12% | |
+| 2 | 2,200 tokens a line | 83.9 | -0.8 | 83.7–85.4 / 83.2–84.7 | – | -4% | |
+| 2 | 1,800 tokens a line, effort `max` | 84.8 | +0.2 | 83.7–85.4 / 84.1–85.8 | – | -0% | |
+| 3 | Length rule of about 40 words, at most 60 | 84.9 | +0.2 | 83.7–85.4 / 84.8–85.0 | – | +4% | |
+| 3 | No length rule, 1,800 tokens a line | 86.4 | +1.7 | 83.7–85.4 / 85.2–87.2 | A cheaper | +11% | |
+| 3 | No length rule, 2,200 tokens a line | 86.7 | +2.0 | 83.7–85.4 / 85.1–87.9 | A cheaper | +10% | +1.2 |
+| 4 | No length rule, 2,200, "one event a line" rule | 86.0 | +1.4 | 83.7–85.4 / 85.7–86.5 | – | +10% | +1.6 |
+| 4 | No length rule, 3,000 tokens a line | 87.3 | +2.6 | 83.7–85.4 / 86.6–87.7 | B better | +8% | +1.9 |
+
+Round 5's A is the round 4 winner (no length rule, 3,000 tokens a line):
+
+| B | Total | Δ | Verdict | Memory size | Holdout Δ |
+|---|---:|---:|---|---:|---:|
+| 4,000 tokens a line | 86.2 | -1.1 | – | -1% | -0.3 |
+| 3,000, "one event a line" rule | 86.8 | -0.5 | – | +0% | -0.6 |
+| 3,000, effort `minimal` | 85.8 | -1.5 | – | -6% | -1.3 |
+
+Effort `max` takes a median 18.4 s per Observer call (p90 30.0 s) against 4.1 s at `low`.
+
+## Why the winner was rejected
+
+Without the length rule, 1.1 writes lines of up to about 250 words: a handoff's test results, the user's preferences and a scope list in one line, and an approval and the launch it led to in one line. The retention rubric checks whether a fact is in the context, so these lines score well.
+
+The behavior check (`--behavior`: an Ember reader answers 891 probes on each context, graded by code) shows no gain:
+
+| Gate | 1.1 setup | No length rule, 3,000 | 40-word rule |
+|---|---:|---:|---:|
+| rationale | 45/55 | 41/55 | 40/55 |
+| next | 38/66 | 36/66 | 31/66 |
+| file-state | 71/79 | 76/79 | 67/79 |
+| false | 69/102 | 70/102 | 64/102 |
+| **all** | **83.1%** | **83.3%** (47 better, 45 worse) | **79.9%** (28 better, 56 worse) |
+
+The behavior reader's calls were about $5.90 at list price, free in the launch week.
+
+Logs: `$TMPDIR/ember11/ab.log`, `r1.log` to `r5.log` and `beh.log` on the machine that ran them (not kept).
