@@ -19,6 +19,21 @@ Same plugin, model changed only.
 
 1.1 writes more output, so it saves 22%, not the 30% the price cut suggests. The latency gap may partly be server load on launch day.
 
+Behavior check (`--behavior`, 891 probes, one Ember 1.1 reader at effort `max` for both arms):
+
+| Gate | 1.0 | 1.1 |
+|---|---:|---:|
+| false | 57/102 | 69/102 |
+| value | 230/285 | 240/285 |
+| rationale | 40/55 | 45/55 |
+| next | 36/66 | 38/66 |
+| purpose | 24/24 | 21/24 |
+| done | 25/29 | 23/29 |
+| lessons | 49/49 | 47/49 |
+| **all** | **80.1%** | **83.1%** (53 better, 27 worse) |
+
+The reader is 1.1 for both arms, so it may read text in its own style a little better.
+
 ## Tuning on 1.1
 
 Every arm ran on 1.1. A is the 1.1 setup from the table above (effort `low`, `OBSERVER_TOKENS_PER_LINE` 1,400, the 25-word length rule), except in round 5.
@@ -66,4 +81,4 @@ The behavior check (`--behavior`: an Ember reader answers 891 probes on each con
 
 The behavior reader's calls were about $5.90 at list price, free in the launch week.
 
-Logs: `$TMPDIR/ember11/ab.log`, `r1.log` to `r5.log` and `beh.log` on the machine that ran them (not kept).
+Logs: `$TMPDIR/ember11/ab.log`, `r1.log` to `r5.log`, `beh.log` and `beh10.log` on the machine that ran them (not kept).

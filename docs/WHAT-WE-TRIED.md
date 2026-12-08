@@ -22,14 +22,14 @@ Scores are from `scripts/bench-compact.ts` unless the row says otherwise. "Main"
 5. A gain on main alone is not enough. Check the holdout and the long chain, with 2+ draws.
 6. Nothing picks ahead of time what the agent will want after a compaction: pages, Ember and the main model as picker all failed. Find it on demand with `om_recall`.
 7. Spend is the context read again on every request (57% is cache reads). A compaction pays for itself in about 8 requests, and the trigger is near its optimum, so the lever is what is carried after a compaction.
-8. A retention gain needs a behavior check before it counts. The retention rubric checks whether a fact is in the context, so longer lines score higher whether or not they help the agent (`results/ember-1.1.md`).
+8. A retention gain needs a behavior check before it counts. The retention rubric checks whether a fact is in the context, so longer lines score higher whether or not they help the agent (`results/ember-1.1.md`). When a variant wins by making the memory bigger, run the behavior check before tuning it further.
 
 ## Ideas
 
 | Idea | Verdict | Result | Evidence |
 |---|---|---|---|
 | **2026-12-08 (Muse Ember 1.1; all numbers in `results/ember-1.1.md`)** |  |  |  |
-| Muse Ember 1.1 in place of 1.0 | landed | v1.24.2. Main 84.7 against 84.1 (noise floor 2.3, no verdict). 22% cheaper (it writes 18% more output), median 3.7 s per call against 5.6 s. | `results/ember-1.1.md` |
+| Muse Ember 1.1 in place of 1.0 | landed | v1.24.2. Main 84.7 against 84.1 (noise floor 2.3, no verdict); behavior 83.1% against 80.1% (53 probes better, 27 worse). 22% cheaper (it writes 18% more output), median 3.7 s per call against 5.6 s. | `results/ember-1.1.md` |
 | Observer reasoning effort on 1.1: `minimal`, `medium`, `max` | failed | -0.4, +0.1, +0.8, all within noise. `max` takes 18.4 s per call against 4.1 s at `low`. | `results/ember-1.1.md` |
 | Observer size target on 1.1, with the length rule: 1,100, 1,800, 2,200 tokens a line | failed | -1.1, +0.6, -0.8, all within noise. | `results/ember-1.1.md` |
 | "Keep the why" rule: a decision's reason on its line | failed | -0.5 on main; rationale +0.6. | `results/ember-1.1.md` |
