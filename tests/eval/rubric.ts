@@ -19,11 +19,8 @@ export const WEIGHTS: Record<Gate, number> = {
   'files-edited': 5, commits: 4, failures: 6, facts: 5, decisions: 5, lessons: 7, 'file-state': 7, 'multi-hop': 7, rationale: 7,
   chronology: 6, recall: 5, absent: 5, purpose: 5, commands: 6, subagents: 5, refound: 6,
 }
-/**
- * Gates graded and reported but kept out of every total: purpose passes another transcript's context about as often
- * as its own (the negative control), so it cannot yet tell a better context from a worse one.
- */
-export const APART: ReadonlySet<Gate> = new Set<Gate>(['purpose'])
+/** Gates graded and reported but kept out of every total, as they cannot yet tell a better context from a worse one. */
+export const APART: ReadonlySet<Gate> = new Set<Gate>(['purpose', 'commands'])
 export type { Tier }
 /**
  * Tiers: what an item is worth to the next agent. `core` is what a compaction exists to carry (the goal, what is done and

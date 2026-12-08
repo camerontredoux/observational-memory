@@ -930,15 +930,17 @@ describe('the compaction rubric', () => {
 })
 
 describe('what the agent goes back for after a cut', () => {
-  test('a command run again or looked up after the cut is an item with its outcome line; a status check is not', () => {
+  test('a command run again for the same outcome, or looked up, after the cut is an item; a status check or a rerun for new state is not', () => {
     const s = session()
       .user('Run the tests.')
-      .tool('Bash', { command: 'bun test tests/register.test.ts' }, 'running 12 tests\n12 pass\n0 fail')
-      .tool('Bash', { command: 'git status' }, 'clean')
+      .tool('Bash', { command: 'bun test tests/register.test.ts' }, 'running 12 tests\n12 pass\n0 fail\nShell cwd was reset to /w')
+      .tool('Bash', { command: 'bun test tests/pins.test.ts' }, '3 pass\n1 fail')
+      .tool('Bash', { command: 'git -C /w status' }, 'clean')
       .tool('Bash', { command: 'gh pr view 41 --json state' }, '{"state":"OPEN"}')
       .compact('Summary one.')
-      .tool('Bash', { command: 'cd /w && bun test tests/register.test.ts 2>&1 | tail -3' }, '12 pass')
-      .tool('Bash', { command: 'git status' }, 'clean')
+      .tool('Bash', { command: 'cd /w && bun test tests/register.test.ts 2>&1 | tail -3' }, '12 pass\n0 fail')
+      .tool('Bash', { command: 'bun test tests/pins.test.ts' }, '4 pass\n0 fail')
+      .tool('Bash', { command: 'git -C /w status' }, 'clean')
       .tool('mcp__observational-memory__om_recall', { query: 'gh pr view json state' }, 'found')
     expect(commandCore('cd /w && FORCE=1 claude plugin test 2>&1 | tail -5')).toBe('claude plugin test')
     const got = rerunCommands(parseTranscript(s.text()), 1)

@@ -310,7 +310,8 @@ const RECALL_TOOL_NAME = /(?:^|__)om_recall$/
 const SUBAGENT_TOOLS = new Set(['Agent', 'Task'])
 // Commands whose output is the moment's state or a manual, never something to remember: a status, a listing, a
 // working directory, a help page; and shell plumbing (a loop, a heredoc script, an assignment, a subshell).
-const TRIVIAL_COMMAND = /^(?:git (?:status|diff|log|branch|remote|show|fetch)\b|ls\b|pwd|date|clear|true|echo\b|cat\b|head\b|tail\b|sleep\b|which\b|for |while |if |\(|\w+=|(?:python3?|node|bun) -[ce]?(?:\s|$))|--help\b|<</
+const TRIVIAL_COMMAND = /^(?:git (?:-C \S+ )?(?:status|diff|log|branch|remote|show|fetch)\b|ls\b|pwd|date|clear|true|echo\b|cat\b|head\b|tail\b|sleep\b|which\b|for |while |if |\(|\w+=|(?:python3?|node|bun)(?: -[A-Za-z]+)*? -[ce]?(?:\s|$))|--help\b|<</
+const HARNESS_NOTE = /^(?:Shell cwd was reset to |\(Bash completed with no output\)|Command running in background with ID|Output is being written to|\[exited with code \d+\]$)/
 /**
  * A command's core, the part a rerun repeats: the leading `cd DIR &&` and environment assignments dropped, then its
  * first pipeline stage, without redirections. `claude plugin test 2>&1 | tail -5` and `cd w && claude plugin test` are
@@ -331,14 +332,15 @@ function recallQueries(t: Transcript, n: number) {
 const asksFor = (q: Set<string>, text: string) => q.size >= 2 && [...q].every((w) => text.toLowerCase().includes(w))
 /** The line of a command's output that shows its outcome: its first error line on a failure, else its last line. */
 export function outcomeLine(output: string, isError: boolean): string {
-  const lines = output.split('\n').map((l) => l.trim()).filter((l) => l.length >= 4)
+  const lines = output.split('\n').map((l) => l.trim()).filter((l) => l.length >= 4 && !HARNESS_NOTE.test(l))
   const line = (isError ? lines.find((l) => /\b(?:error|fail|fatal|cannot|not found|denied|exit code)\b/i.test(l)) : undefined) ?? lines.at(-1) ?? ''
   return squashed(line).slice(0, 100)
 }
 export type RerunCommand = { command: string; outcome: string; line: number; how: 'rerun' | 'recall' }
 /**
- * Bash commands run before boundary n that the agent runs again in span n (the same commandCore) or looks up there (an
- * om_recall query whose words are all in it), each with the outcome line of its last run before the cut. The commands
+ * Bash commands run before boundary n that the agent runs again in span n (the same commandCore) for the same outcome
+ * line, so for what it already had, or looks up there (an om_recall query whose words are all in it), each with the
+ * outcome line of its last run before the cut. The commands
  * the session's own compaction kept raw are left out, as neededIdentifiers leaves out kept identifiers; so are trivial
  * ones (TRIVIAL_COMMAND) and cores under 12 characters.
  */
@@ -355,6 +357,7 @@ export function rerunCommands(t: Transcript, n: number, max = 6): RerunCommand[]
       last.set(command, { outcome: x ? outcomeLine(x.text, x.isError) : '' })
     }
   const kept = squashed(t.boundaries[n - 1]?.kept.map(messageText).join('\n') ?? '')
+  const after = new Map((t.spans[n] ?? []).flatMap((r) => (r.toolResults ?? []).map((x) => [x.tool_use_id, x] as const)))
   const queries = recallQueries(t, n)
   const out = new Map<string, RerunCommand>()
   for (const r of t.spans[n] ?? [])
@@ -362,7 +365,9 @@ export function rerunCommands(t: Transcript, n: number, max = 6): RerunCommand[]
       const c = (u.input as { command?: unknown }).command
       const command = u.tool === 'Bash' && typeof c === 'string' ? commandCore(c) : ''
       const hit = last.get(command)
-      if (hit && !out.has(command) && !kept.includes(command)) out.set(command, { command, outcome: hit.outcome, line: r.line, how: 'rerun' })
+      const x = after.get(u.tool_use_id)
+      const outcomeUnchanged = hit?.outcome && x && outcomeLine(x.text, x.isError) === hit.outcome
+      if (hit && outcomeUnchanged && !out.has(command) && !kept.includes(command)) out.set(command, { command, outcome: hit.outcome, line: r.line, how: 'rerun' })
     }
   for (const q of queries)
     for (const [command, hit] of last) if (!out.has(command) && !kept.includes(command) && asksFor(q, command)) out.set(command, { command, outcome: hit.outcome, line: 0, how: 'recall' })

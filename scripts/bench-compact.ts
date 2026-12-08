@@ -24,7 +24,7 @@
 //     transcript's context, empty), so a reader sees where a real context sits between them.
 //   Items: hand-authored items that grade the same thing twice are dropped, with a line on stderr (rubric.ts dedupe);
 //     one whose every expect is in a message the user typed is a control, graded and in no total or Δ. Gates in
-//     rubric.ts APART (purpose) are graded and shown, in no total. The commands, subagents and refound gates grade what
+//     rubric.ts APART (purpose, commands) are graded and shown, in no total. The commands, subagents and refound gates grade what
 //     the agent went back for after a cut, mined from the transcript (replay.ts rerunCommands, subagentReturns,
 //     refoundIdentifiers).
 //   ab --a/--b also take contexts:DIR (ready-made contexts, as run --contexts), e.g. to price a hand-made context.
